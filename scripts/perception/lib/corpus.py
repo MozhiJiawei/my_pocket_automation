@@ -15,7 +15,8 @@ PAGES = {'任务列表':'task_list','开始任务消耗三精力':'ready_cost_th
          '出发':'depart','战斗':'battle','今日次数已满对话':'quota_dialogue',
          '今日完成任务卡片':'quota_completed_card','进行中未校准页面':'active_uncalibrated',
          '非寻物页面':'not_find','获得葫芦提示禁止操作':'unknown'}
-DUNGEON_IDS = {'乌鸡国':'wuji', '车迟国':'chechi', '黑风山':'heifeng', '水陆大会':'shuilu', '平顶山':'pingding'}
+DUNGEON_IDS = {'乌鸡国':'wuji', '车迟国':'chechi', '黑风山':'heifeng', '水陆大会':'shuilu',
+               '平顶山':'pingding', '九幽除名':'jiuyou'}
 DUNGEON_CARD_FIELDS = tuple(f'{dungeon}_card' for dungeon in DUNGEON_IDS.values())
 DUNGEON_STATES = {'副本列表':'list_{id}', '准备开始':'{id}_ready', '继续战斗':'{id}_active',
                   '领奖确认':'{id}_claim_confirm', '领取成功':'{id}_claim_receipt',

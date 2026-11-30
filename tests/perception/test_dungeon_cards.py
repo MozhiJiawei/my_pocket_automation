@@ -16,7 +16,7 @@ class DungeonCardsTest(unittest.TestCase):
         runtime.close()
 
     def test_ended_marker_credits_only_the_dungeon_named_in_the_current_list(self):
-        for name in ('车迟国', '黑风山', '水陆大会', '平顶山'):
+        for name in ('车迟国', '黑风山', '水陆大会', '平顶山', '九幽除名'):
             target=DUNGEON_IDS[name]
             case=next(c for c in load_cases('dungeon') if c['id'].startswith(f'副本/{name}/葫芦已领取/场景01/'))
             with self.subTest(case=case['id']):
@@ -117,6 +117,42 @@ class DungeonCardsTest(unittest.TestCase):
         for dungeon in ('heifeng', 'shuilu', 'pingding'):
             with self.subTest(dungeon=dungeon):
                 self.check_unselected_card(dungeon)
+
+    def test_unselected_jiuyou_card(self):
+        self.check_unselected_card('jiuyou')
+
+    def test_jiuyou_card_does_not_match_other_cards_after_scrolling_out_of_view(self):
+        case = next(c for c in load_cases('dungeon')
+                    if c['id'] == '副本/平顶山/葫芦已领取/场景03/画面.png')
+        runtime = Runtime(Screen.read(validate(case)))
+        self.addCleanup(runtime.close)
+        feature = runtime.require('tasks.dungeon.jiuyou.assets.card')
+        self.assertIsNone(runtime.require('common.detector').find(feature))
+
+    def test_jiuyou_seal_verifies_its_name_and_500_energy_button(self):
+        cases = load_cases('dungeon')
+        self.assertIn('副本/九幽除名/葫芦未领取/场景01/画面.png', [case['id'] for case in cases])
+        for case in cases:
+            page = case['truth'].get('page', {}).get('value', '')
+            if not page.endswith('_reward_sealed'):
+                continue
+            with self.subTest(case=case['id']):
+                runtime = Runtime(Screen.read(validate(case)))
+                try:
+                    detector = runtime.require('common.detector')
+                    name = runtime.require('tasks.dungeon.jiuyou.assets.completed')
+                    cost = runtime.require('tasks.dungeon.jiuyou.assets.claim_cost')
+                    found = detector.find(cost)
+                    self.assertEqual(detector.present(name), page == 'jiuyou_reward_sealed')
+                    if page == 'jiuyou_reward_sealed':
+                        self.assertIsNotNone(found)
+                        tap = found['tap_offset']
+                        self.assertTrue(51 < found['x'] + tap[1] < 849)
+                        self.assertTrue(1303 < found['y'] + tap[2] < 1403)
+                    else:
+                        self.assertIsNone(found)
+                finally:
+                    runtime.close()
 
     def check_unselected_card(self, dungeon):
         field=dungeon+'_card'

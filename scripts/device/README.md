@@ -87,13 +87,15 @@ python scripts/device/start-emulator.py --vm-index 5 --force-restart --mode run 
 
 `~/.my_pocket_automation/daily-accounts.json` 保存稳定别名与逐角色策略；身份、选择特征由 `calibrate-role.py` 保存到同一外部配置目录。别名不得重新绑定其他角色，运行期状态按别名隔离，重启后从游戏重建未完成任务。新角色需要先从已登录选择页和主页校准身份资源；工具不输入账号密码。
 
-每个角色用 `claim_dungeon_rewards` 配置副本现场领奖政策，默认禁止领取；允许领取的角色在通关并核对领奖按钮后发送一次破解封印请求。请求先在内存中标记，未知结果不重复点击。宝库开葫芦由独立的 `rewards` 收尾模块处理。
+每个角色用 `claim_dungeon_rewards` 允许消耗 100 精力领取普通副本葫芦。九幽除名领取需消耗 500 精力，须同时开启 `claim_dungeon_rewards` 和 `claim_jiuyou_rewards`，两项均默认关闭。Lua 在通关并核对目标副本与精力费用后发送一次破解封印请求。请求先在内存中标记，未知结果不重复点击。宝库开葫芦由独立的 `rewards` 收尾模块处理。
 
 `--account <已配置别名>` 用于有界的单角色恢复；与 `--step daily` 组合时，核对全名单后仅运行指定角色，汇总范围为 `selected_roles`，不会报告全部角色完成。副本接管已有战斗只被动等待；抓鬼可推进已记录任务的免费对话、寻物和重试。身份未核对时不新接任务，不记录抓鬼完成；返回待接取页面后先核对主页身份。
 
 每个副本默认最多等待 60 分钟，覆盖连续多场战斗。配置自动选副本的每日流程，电脑端默认等候 18000 秒。其他每日流程默认等候 10800 秒，`complete/advance` 等待 3900 秒，`--max-seconds` 可明确设置电脑端上限。超时保留启动记录，先检查现场再恢复。
 
-每日默认根据当日完成抓鬼后宝库中的抓鬼葫芦数量选副本，规则见 [每日副本范围](</D:/Agent Repo/my_pocket_automation/src/tasks/dungeon/README.md>)。`--dungeons wuji` 可显式限定为乌鸡国，多个副本用逗号分隔。支持的参数为 `wuji`、`heifeng`、`shuilu`、`chechi`、`pingding`。师门和抓鬼以明确完成卡片为验收，副本以游戏通关状态和角色领奖政策为验收。寻物识别失败先保存错误现场，最多免费重试 3 次。
+每日默认根据当日完成抓鬼后宝库中的抓鬼葫芦数量选副本。角色可在外部清单中设 `"replace_wuji_with_jiuyou": true`，将自动选中的乌鸡国替换为九幽除名，默认关闭。规则见 [每日副本范围](</D:/Agent Repo/my_pocket_automation/src/tasks/dungeon/README.md>)。
+
+`--dungeons wuji,jiuyou` 显式选择乌鸡国和九幽除名。`--dungeons` 和单副本 `--dungeon` 支持 `wuji`、`heifeng`、`shuilu`、`chechi`、`pingding`、`jiuyou`。师门和抓鬼以明确完成卡片为验收，副本以游戏通关状态和角色领奖政策为验收。寻物识别失败先保存错误现场，最多免费重试 3 次。
 
 运行器默认开启聚合 Profile。主日志仅保留角色与任务起止、验收、恢复重试和结果；`_error.log` 按需保存错误与失败截图路径。正常过程、完成卡片和葫芦空列表不归档；寻物在识别所需的同一轮滚动中逐页缓存原图、识别并复核作答，不先预采再回滚；拼图保存操作前原图。交付成功后清理临时素材，失败及待验收时保留，完整题目自动去重拼接，缺页标记不完整。原图与拼接图路径见 `result.json.recognition_materials`，不能将缺页或高度达标直接当作完整真值。领奖收据及显式采集原图保留。排查时用 `--verbose-logs` 开启 DEBUG，用 `--routine-screenshots` 开启过程截图；二者不关闭识别素材采集。
 

@@ -46,9 +46,9 @@ function M.prerequisites(ctx)
     local targets,reason=dungeon_scope.resolve(ctx)
     if not targets then return false,reason end
     local automatic=dungeon_scope.automatic(ctx)
-    local must_claim=automatic and ctx.account.claim_dungeon_rewards==true
     for _,id in ipairs(targets) do
         local record=progress.read(ctx,id) or dungeon_scope.item_cleared(ctx,id)
+        local must_claim=automatic and dungeon_scope.claim_rewards(ctx,id)
         if must_claim then
             if not (record and record.status=='done' and record.stage=='reward_claimed') then return false,id..'_reward_not_verified' end
         elseif not (record and record.status=='done' and ({completion_card_verified=true,reward_claimed=true,reward_intentionally_unclaimed=true})[record.stage]) then

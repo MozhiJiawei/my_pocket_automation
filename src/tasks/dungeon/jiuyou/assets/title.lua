@@ -1,0 +1,1 @@
+return {width=900,height=1600,base=0xf1f1fe,offsets="-24|-4|0xedfbfe,107|-3|0xe3f1f1,-5|-4|0xfafafe,24|-2|0x535e8f,89|-7|0xf7f7fe,-7|4|0x52638c,32|-6|0xc4c7dd,53|18|0xbcc9e9,-77|6|0x445486,-19|-1|0x727ba5,1|19|0x405081",degree=90,region={113,190,143,220},tap_offset={7,7}}

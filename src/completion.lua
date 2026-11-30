@@ -2,10 +2,12 @@
 local M={}
 local stages={shimen='completion_card_verified',zhuagui='completion_card_verified',
     wuji='reward_claimed',chechi='reward_claimed',heifeng='reward_claimed',
-    shuilu='reward_claimed',pingding='reward_claimed',
+    shuilu='reward_claimed',pingding='reward_claimed',jiuyou='reward_claimed',
     dungeonsclaimed='selected_dungeons_verified',dungeonscleared='selected_dungeons_verified',
+    jiuyoudungeonsclaimed='selected_dungeons_verified',jiuyoudungeonscleared='selected_dungeons_verified',
+    jiuyoudungeonsstandardclaimed='selected_dungeons_verified',
     rewards='daily_inventory_empty'}
-for _,id in ipairs({'wuji','chechi','heifeng','shuilu','pingding'}) do
+for _,id in ipairs({'wuji','chechi','heifeng','shuilu','pingding','jiuyou'}) do
     stages[id..'cleared']='reward_intentionally_unclaimed'
 end
 local function valid(ctx)

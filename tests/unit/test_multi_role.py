@@ -1,5 +1,7 @@
 """Selected-task completion must cover every independently verified role."""
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from lupa import LuaRuntime
 
@@ -132,6 +134,149 @@ class MultiRoleTest(unittest.TestCase):
         self.assertEqual(list(self.lua.globals().counts.values()),['first'])
         self.assertEqual(list(self.lua.globals().saved.values()),[])
         self.assertIn(('task_result','dungeon status=blocked reason=ghost_gourd_count_not_verified'),events)
+
+    def test_automatic_replacement_is_role_specific_and_preserves_the_count_and_claim_policy(self):
+        self.configure_automatic_dungeons()
+        self.lua.execute("ctx.config.accounts[1].replace_wuji_with_jiuyou=true")
+        self.run_daily()
+        state=self.lua.globals()
+        self.assertEqual(state.targets['first'],'jiuyou,heifeng,shuilu,chechi')
+        self.assertEqual(state.targets['second'],'wuji,heifeng,shuilu,chechi,pingding')
+        self.assertIsNotNone(state.saved['first:jiuyoudungeonsstandardclaimed'])
+        self.assertIsNone(state.saved['first:jiuyoudungeonsclaimed'])
+        self.assertIsNone(state.saved['first:dungeonsclaimed'])
+        self.assertIsNotNone(state.saved['second:dungeonscleared'])
+
+        self.lua.execute('''
+            saved={};ctx.config.accounts[2].replace_wuji_with_jiuyou=true
+            ctx.config.accounts[2].claim_jiuyou_rewards=true
+        ''')
+        self.run_daily()
+        self.assertEqual(state.targets['second'],'jiuyou,heifeng,shuilu,chechi,pingding')
+        self.assertIsNotNone(state.saved['second:jiuyoudungeonscleared'])
+        self.assertIsNone(state.saved['second:jiuyoudungeonsclaimed'])
+
+    def test_automatic_replacement_requires_jiuyou_after_the_prior_scope_is_verified(self):
+        self.configure_automatic_dungeons()
+        self.lua.execute("ctx.config.selected_accounts={'first'}")
+        self.run_daily()
+        self.lua.execute('''
+            targets={};counts={};missing='first';ctx.config.accounts[1].replace_wuji_with_jiuyou=true
+            local scope=require('tasks.dungeon.scope')
+            ctx.identity_verified=true
+            assert(not scope.completed(ctx))
+            assert(not scope.rewards_scope_complete(ctx))
+        ''')
+        self.run_daily()
+        state=self.lua.globals()
+        self.assertEqual(state.targets['first'],'jiuyou')
+        self.assertEqual(list(state.counts.values()),[])
+        self.assertIsNotNone(state.saved['first:dungeonsclaimed'])
+        self.assertIsNotNone(state.saved['first:jiuyoudungeonsstandardclaimed'])
+        self.lua.execute('''
+            local scope=require('tasks.dungeon.scope')
+            assert(scope.prior_item_verified(ctx,'chechi'))
+            assert(not scope.prior_item_verified(ctx,'wuji'))
+            assert(not scope.prior_item_verified(ctx,'pingding'))
+            assert(scope.rewards_scope_complete(ctx))
+            targets={}
+        ''')
+        self.run_daily()
+        self.assertEqual(list(state.targets.values()),[])
+
+    def test_automatic_jiuyou_claim_policy_only_reopens_the_required_reward(self):
+        self.configure_automatic_dungeons()
+        self.lua.execute('''
+            ctx.config.selected_accounts={'first'};ctx.config.accounts[1].replace_wuji_with_jiuyou=true
+        ''')
+        self.run_daily()
+        self.lua.execute('''
+            targets={};counts={};missing='first';ctx.config.accounts[1].claim_jiuyou_rewards=true
+            local scope=require('tasks.dungeon.scope')
+            assert(not scope.completed(ctx))
+            assert(not scope.rewards_scope_complete(ctx))
+        ''')
+        self.run_daily()
+        state=self.lua.globals()
+        self.assertEqual(state.targets['first'],'jiuyou')
+        self.assertEqual(list(state.counts.values()),[])
+        self.assertIsNotNone(state.saved['first:jiuyoudungeonsclaimed'])
+        self.lua.execute('''
+            local scope=require('tasks.dungeon.scope')
+            saved['first:jiuyoudungeonsstandardclaimed']=nil
+            ctx.account.claim_jiuyou_rewards=false
+            assert(scope.completed(ctx))
+            ctx.account.claim_dungeon_rewards=false
+            assert(scope.completed(ctx))
+            saved['first:jiuyoudungeonsstandardclaimed']=saved['first:jiuyoudungeonsclaimed']
+            saved['first:jiuyoudungeonsclaimed']=nil
+            assert(scope.completed(ctx))
+        ''')
+
+    def test_automatic_claim_replacement_does_not_reuse_the_prior_clear_only_scope(self):
+        self.configure_automatic_dungeons()
+        self.lua.execute('''
+            ctx.config.selected_accounts={'first'};ctx.config.accounts[1].replace_wuji_with_jiuyou=true
+            saved['first:dungeonscleared']={status='done',stage='selected_dungeons_verified'}
+            missing='first'
+        ''')
+        events=self.run_daily()
+        self.assertEqual(list(self.lua.globals().counts.values()),['first'])
+        self.assertIn(('task_result','dungeon status=blocked reason=ghost_gourd_count_not_verified'),events)
+
+    def test_explicit_dungeons_remain_unchanged_for_the_replacement_role(self):
+        self.configure_automatic_dungeons()
+        self.lua.execute('''
+            ctx.config.selected_accounts={'first'};ctx.config.accounts[1].replace_wuji_with_jiuyou=true
+            ctx.config.tasks={'dungeon'};ctx.config.dungeons={'wuji','pingding'}
+        ''')
+        self.run_daily()
+        self.assertEqual(self.lua.globals().targets['first'],'wuji,pingding')
+        self.assertEqual(list(self.lua.globals().counts.values()),[])
+        self.assertEqual(list(self.lua.globals().saved.values()),[])
+
+    def test_replacement_and_jiuyou_evidence_persist_for_the_verified_role(self):
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/'completion.tsv'
+            self.lua.globals().atomic_replace=lambda source,target: (os.replace(source,target) or True)
+            self.lua.globals().completion_path=path.as_posix()
+            self.lua.execute('''
+                os.rename=atomic_replace
+                ctx.account=ctx.config.accounts[1];ctx.account.identity_binding='abc123'
+                ctx.config.completion_ledger_path=completion_path;ctx.config.business_date=os.date('%Y%m%d')
+                ctx.identity_verified=true;ctx.config.step='daily'
+                local completion=require('completion')
+                local scope=require('tasks.dungeon.scope')
+                assert(scope.claim_rewards(ctx,'wuji'))
+                assert(not scope.claim_rewards(ctx,'jiuyou'))
+                completion.write(ctx,'rewards','done','daily_inventory_empty')
+                scope.mark_item_cleared(ctx,'wuji')
+                assert(not completion.read(ctx,'wujicleared'))
+                scope.mark_item_cleared(ctx,'jiuyou')
+                assert(scope.item_cleared(ctx,'jiuyou'))
+                ctx.account.claim_jiuyou_rewards=true
+                assert(scope.claim_rewards(ctx,'jiuyou'))
+                assert(not scope.item_cleared(ctx,'jiuyou'))
+                completion.write(ctx,'jiuyou','done','reward_confirmation_requested')
+                assert(not completion.read(ctx,'jiuyou'))
+                completion.write(ctx,'jiuyou','done','reward_claimed')
+                completion.write(ctx,'jiuyoudungeonscleared','done','selected_dungeons_verified')
+                completion.write(ctx,'jiuyoudungeonsstandardclaimed','done','selected_dungeons_verified')
+                completion.write(ctx,'jiuyoudungeonsclaimed','done','selected_dungeons_verified')
+                ctx.completions=nil
+                assert(completion.read(ctx,'jiuyou').stage=='reward_claimed')
+                assert(completion.read(ctx,'jiuyoucleared').stage=='reward_intentionally_unclaimed')
+                assert(completion.read(ctx,'jiuyoudungeonscleared'))
+                assert(completion.read(ctx,'jiuyoudungeonsstandardclaimed'))
+                assert(completion.read(ctx,'jiuyoudungeonsclaimed'))
+                assert(not completion.read(ctx,'dungeonsclaimed'))
+                assert(not completion.read(ctx,'rewards'))
+                ctx.account=ctx.config.accounts[2];ctx.account.identity_binding='abc123'
+                assert(not completion.read(ctx,'jiuyou'))
+                assert(not completion.read(ctx,'jiuyoudungeonsclaimed'))
+                ctx.account.claim_jiuyou_rewards=true
+                assert(not scope.claim_rewards(ctx,'jiuyou'))
+            ''')
 
     def test_explicit_rewards_scope_does_not_reuse_an_unrelated_automatic_clear(self):
         self.lua.execute('''

@@ -33,8 +33,9 @@ local function switch_completed(ctx, target)
     local prior,next_id=state:match('^switch_(%w+)_(%w+)$')
     if not prior or next_id~=target then return false end
     local previous = progress.read(ctx, prior) or scope.item_cleared(ctx,prior)
-    if not previous or previous.status~='done' or not ({completion_card_verified=true,
-        reward_intentionally_unclaimed=true,reward_claimed=true})[previous.stage] then return false end
+    local verified = previous and previous.status=='done' and ({completion_card_verified=true,
+        reward_intentionally_unclaimed=true,reward_claimed=true})[previous.stage]
+    if not verified and not scope.prior_item_verified(ctx,prior) then return false end
     if not ctx.identity_verified or ctx.config.business_date~=os.date('%Y%m%d') then return false end
     return device.tap(ctx, pages.switch_feature(state), 'switch_after_verified_completion',function()
         return pages.state()==state
@@ -44,7 +45,7 @@ local function cached_complete(ctx,id)
     local record=progress.read(ctx,id) or scope.item_cleared(ctx,id)
     return ctx.identity_verified and ctx.config.business_date==os.date('%Y%m%d') and
         record and record.status=='done' and (record.stage=='reward_claimed' or
-        (ctx.account.claim_dungeon_rewards~=true and record.stage=='reward_intentionally_unclaimed'))
+        (not scope.claim_rewards(ctx,id) and record.stage=='reward_intentionally_unclaimed'))
 end
 local function audit_claimed(ctx,id)
     if not ctx.identity_verified or ctx.config.business_date~=os.date('%Y%m%d') or not pages.reward_claimed(id) then
@@ -102,7 +103,7 @@ local function finish(ctx, id)
     if ctx.config.business_date~=os.date('%Y%m%d') or
         (state~=id..'_done' and state~=id..'_reward_sealed') then return result('blocked','completion_not_verified') end
     log.write(ctx,'dungeon_completion_audit',id..' terminal_state=true business_date='..ctx.config.business_date)
-    if ctx.account.claim_dungeon_rewards==true then
+    if scope.claim_rewards(ctx,id) then
         local previous=progress.read(ctx,id)
         if previous and ({reward_claim_requested=true,reward_confirmation_requested=true})[previous.stage] then
             return result('paused','reward_claim_not_verified_no_repeat')
@@ -133,10 +134,12 @@ local function finish(ctx, id)
             state=pages.state()
         end
         if state~=id..'_reward_sealed' then return result('paused','sealed_reward_entry_requires_calibration') end
-        local feature=require('tasks.dungeon.assets.claim_cost_100')
+        local definition=pages.definitions[id]
+        local cost=definition.reward_cost or 100
+        local feature=definition.claim_cost or require('tasks.dungeon.assets.claim_cost_100')
         if not detector.present(feature) then return result('paused','reward_cost_requires_calibration') end
         progress.write(ctx,id,'done','reward_claim_requested')
-        if not device.tap(ctx,feature,id..'_claim_gourd_100',function()
+        if not device.tap(ctx,feature,id..'_claim_gourd_'..cost,function()
             return ctx.identity_verified and ctx.config.business_date==os.date('%Y%m%d') and pages.state()==id..'_reward_sealed'
         end) then
             return result('paused','reward_target_changed_reservation_retained')
@@ -146,7 +149,7 @@ local function finish(ctx, id)
             return result('paused','claim_confirmation_not_verified')
         end
         progress.write(ctx,id,'done','reward_confirmation_requested')
-        if not device.tap(ctx,pages.features.claim_confirm_button,id..'_confirm_claim_100',function()
+        if not device.tap(ctx,pages.features.claim_confirm_button,id..'_confirm_claim_'..cost,function()
             return ctx.identity_verified and ctx.config.business_date==os.date('%Y%m%d') and pages.state()==id..'_claim_confirm'
         end) then return result('paused','claim_confirmation_target_changed') end
         snapshot.capture(ctx,id..'_reward_claim_result','evidence')
@@ -259,7 +262,9 @@ enter=function(ctx, id, selected)
     device.wait(function() return not pages.state():match('^list_') end, 10)
     local prior=pages.state():match('^switch_(%w+)_%w+$')
     if prior then
-        if not selected or not selected[prior] then return result('blocked','cannot_abandon_unselected_dungeon') end
+        if not selected or not (selected[prior] or scope.prior_item_verified(ctx,prior)) then
+            return result('blocked','cannot_abandon_unselected_dungeon')
+        end
         if not switch_completed(ctx,id) then return result('blocked', 'cannot_abandon_unverified_dungeon') end
     end
     if not device.wait(function() return pages.state():match('^' .. id .. '_') end, 30) then
@@ -361,8 +366,9 @@ function M.run(ctx)
         local state=pages.state()
         local current=state:match('^(%w+)_active$') or state:match('^(%w+)_ready$')
         if current and not cached_complete(ctx,current) then targets=prioritize_current(targets,current) end
-        local outcomes={}
+        local outcomes,claims_required,clears_required={},false,false
         for _, target in ipairs(targets) do
+            if scope.claim_rewards(ctx,target) then claims_required=true else clears_required=true end
             if ctx.config.business_date~=os.date('%Y%m%d') then return result('blocked','dungeon_business_date_not_verified') end
             if not cached_complete(ctx,target) then
                 if detector.present(require('common.assets.home_dungeon')) then
@@ -402,7 +408,9 @@ function M.run(ctx)
             log.write(ctx,'dungeon_result',target .. ' status=' .. outcome.status .. ' reason=' .. outcome.reason)
             if outcome.status~='done' then outcome.items=outcomes; return outcome end
         end
-        return {status='done',reason=ctx.account.claim_dungeon_rewards==true and 'selected_dungeons_done_rewards_claimed' or 'selected_dungeons_done_rewards_unclaimed',items=outcomes}
+        local reason=claims_required and (clears_required and 'selected_dungeons_done_rewards_per_role_policy' or
+            'selected_dungeons_done_rewards_claimed') or 'selected_dungeons_done_rewards_unclaimed'
+        return {status='done',reason=reason,items=outcomes}
     end
     M.observe(ctx)
     if step=='observe' then return result('paused','observation_only') end

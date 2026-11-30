@@ -19,7 +19,14 @@ class WaitExpired(RuntimeError):
 
 
 DAILY_TASK_ORDER = ('shimen', 'zhuagui', 'dungeon', 'rewards')
-DUNGEONS = ('wuji', 'heifeng', 'shuilu', 'chechi', 'pingding')
+DUNGEONS = ('wuji', 'heifeng', 'shuilu', 'chechi', 'pingding', 'jiuyou')
+
+
+def reward_policy(account):
+    policy = {'claim_dungeon_rewards': account.get('claim_dungeon_rewards') is True}
+    if 'claim_jiuyou_rewards' in account:
+        policy['claim_jiuyou_rewards'] = account['claim_jiuyou_rewards'] is True
+    return policy
 
 
 def input_evidence(args, accounts, max_seconds):
@@ -32,8 +39,13 @@ def input_evidence(args, accounts, max_seconds):
              'shimen_needed', 'shimen_puzzle_family', 'browse_rounds', 'browse_until_no_new_topics',
              'rewards_debug_after_shimen', 'rewards_inspect_category', 'routine_screenshots', 'verbose_logs')
     scope = {name: getattr(args, name, None) for name in names}
-    scope.update(accounts=[{'alias': item['alias'], 'claim_dungeon_rewards': item.get('claim_dungeon_rewards', False)}
-                           for item in accounts], max_seconds=max_seconds)
+    scope['accounts'] = []
+    for item in accounts:
+        role_scope = {'alias': item['alias'], **reward_policy(item)}
+        if 'replace_wuji_with_jiuyou' in item:
+            role_scope['replace_wuji_with_jiuyou'] = item['replace_wuji_with_jiuyou'] is True
+        scope['accounts'].append(role_scope)
+    scope['max_seconds'] = max_seconds
     resources = {}
     for item in accounts:
         folder = Path.home() / '.my_pocket_automation/accounts' / item['alias']
@@ -195,7 +207,7 @@ def run_once(args, accounts, max_seconds, run_id, archive):
               'rewards_inspect_category':getattr(args,'rewards_inspect_category','task'),
               'reward_claim_allowed': any(item.get('claim_dungeon_rewards') is True for item in accounts
                                           if not getattr(args,'account',None) or item['alias']==args.account),
-              'reward_policies': {item['alias']: {'claim_dungeon_rewards':item.get('claim_dungeon_rewards',False)} for item in accounts},
+              'reward_policies': {item['alias']: reward_policy(item) for item in accounts},
               'daily_complete': False,
               'host_status': 'running', 'phase': 'build', 'launch_status': 'not_attempted',
               'last_device_status': None, 'may_still_be_running': False,
@@ -267,8 +279,16 @@ def run_once(args, accounts, max_seconds, run_id, archive):
         config = archive / 'run-config.lua'
         def binding(item):
             return record['account_resources_sha256'][item['alias']]['role.lua'] or ''
-        account_lua = ','.join('{alias="%s",claim_dungeon_rewards=%s,identity_binding="%s"}' %
-                              (item['alias'],'true' if item.get('claim_dungeon_rewards') is True else 'false',binding(item)) for item in accounts)
+        account_lua = ','.join(
+            '{alias="%s",claim_dungeon_rewards=%s,claim_jiuyou_rewards=%s,replace_wuji_with_jiuyou=%s,identity_binding="%s"}' % (
+                item['alias'],
+                'true' if item.get('claim_dungeon_rewards') is True else 'false',
+                'true' if item.get('claim_jiuyou_rewards') is True else 'false',
+                'true' if item.get('replace_wuji_with_jiuyou') is True else 'false',
+                binding(item),
+            )
+            for item in accounts
+        )
         config.write_text('return {run_id="%s", business_date="%s", mode="%s", step="%s", task="%s", dungeon="%s", browse_rounds=%d, allow_reward_claim=false, accounts={%s}}\n' %
                           (run_id, datetime.now().strftime('%Y%m%d'), args.mode, args.step, getattr(args, 'task', 'dungeon'), args.dungeon,
                            getattr(args,'browse_rounds',1), account_lua), encoding='utf-8')
@@ -493,6 +513,10 @@ def prepare(args):
     for item in accounts:
         if not isinstance(item.get('claim_dungeon_rewards',False),bool):
             raise ValueError('Reward policy must be boolean')
+        if not isinstance(item.get('claim_jiuyou_rewards', False), bool):
+            raise ValueError('claim_jiuyou_rewards must be boolean')
+        if not isinstance(item.get('replace_wuji_with_jiuyou', False), bool):
+            raise ValueError('replace_wuji_with_jiuyou must be boolean')
     if len(set(aliases))!=len(aliases) or not all(re.fullmatch(r'[A-Za-z0-9_-]+',name) for name in aliases):
         raise ValueError('Aliases must be unique and contain only ASCII letters, digits, underscore or hyphen')
     if args.account:

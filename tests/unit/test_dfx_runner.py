@@ -239,11 +239,28 @@ class RewardsRunnerOptionsTest(unittest.TestCase):
 
     def test_explicit_dungeons_preserve_order_and_reject_duplicates(self):
         options=['--mode','run','--step','daily','--dungeons']
-        args,_,seconds=self.parse(options+['pingding,chechi,shuilu,heifeng,wuji'])
-        self.assertEqual(args.dungeons,['pingding','chechi','shuilu','heifeng','wuji'])
+        args,_,seconds=self.parse(options+['pingding,chechi,shuilu,heifeng,jiuyou,wuji'])
+        self.assertEqual(args.dungeons,['pingding','chechi','shuilu','heifeng','jiuyou','wuji'])
         self.assertEqual(seconds,10800)
         with self.assertRaisesRegex(ValueError,'Invalid selected dungeons'):
-            self.parse(options+['pingding,pingding'])
+            self.parse(options+['jiuyou,jiuyou'])
+
+    def test_jiuyou_role_policies_are_optional_booleans(self):
+        options = ['--mode', 'run', '--step', 'daily', '--dungeon', 'jiuyou']
+        self.accounts.write_text(json.dumps([
+            {'alias': 'first', 'replace_wuji_with_jiuyou': True, 'claim_jiuyou_rewards': False}, {'alias': 'second'},
+        ]), encoding='utf-8')
+        args, accounts, _ = self.parse(options)
+        self.assertEqual(args.dungeon, 'jiuyou')
+        self.assertTrue(accounts[0]['replace_wuji_with_jiuyou'])
+        self.assertIs(accounts[0]['claim_jiuyou_rewards'], False)
+        for policy in ('replace_wuji_with_jiuyou', 'claim_jiuyou_rewards'):
+            self.assertNotIn(policy, accounts[1])
+            for value in (1, 'true', None):
+                with self.subTest(policy=policy, value=value):
+                    self.accounts.write_text(json.dumps([{'alias': 'first', policy: value}]), encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, f'{policy} must be boolean'):
+                        self.parse(options)
 
     def test_daily_tasks_follow_fixed_order_including_subsets(self):
         for tasks,expected in [('rewards,dungeon,zhuagui,shimen',['shimen','zhuagui','dungeon','rewards']),
@@ -315,6 +332,7 @@ class RunnerFaultTest(unittest.TestCase):
         self.archive = self.root / 'debug-runs/20261009_230000'
         self.args = SimpleNamespace(device='fake', vm_index=5, mumu_dir=self.root / 'mumu', adb='fake-adb',
                                     mode='run', step='complete', dungeon='wuji')
+        self.accounts = [{'alias': 'current'}]
         self.statuses = ['f00', 'f00']
         self.start_error = None
         self.collect_error = None
@@ -383,10 +401,10 @@ class RunnerFaultTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             if expected_error:
                 with self.assertRaises(expected_error) as caught:
-                    runner.run_once(self.args, [{'alias': 'current'}], 1, '20261009_230000', self.archive)
+                    runner.run_once(self.args, self.accounts, 1, '20261009_230000', self.archive)
                 self.caught = caught.exception
             else:
-                runner.run_once(self.args, [{'alias': 'current'}], 1, '20261009_230000', self.archive)
+                runner.run_once(self.args, self.accounts, 1, '20261009_230000', self.archive)
         raw = (self.archive / 'result.json').read_text(encoding='utf-8')
         self.assertNotIn('fake-secret-not-for-archive', raw)
         self.assertEqual(sum('ts-cli.ps1' in str(call) for call in self.calls), expected_launches)
@@ -404,6 +422,9 @@ class RunnerFaultTest(unittest.TestCase):
         config=(self.archive/'run-config.lua').read_text(encoding='utf-8')
         self.assertIn('rewards_debug_after_shimen=false',config)
         self.assertIn('rewards_inspect_category="task"',config)
+        self.assertIn('replace_wuji_with_jiuyou=false', config)
+        self.assertIn('claim_jiuyou_rewards=false', config)
+        self.assertEqual(result['reward_policies'], {'current': {'claim_dungeon_rewards': False}})
         self.assertEqual(result['vm_index'], 5)
         self.assertEqual(result['device'], 'fake')
         self.assertEqual(result['adb'], 'fake-adb')
@@ -413,6 +434,20 @@ class RunnerFaultTest(unittest.TestCase):
         self.assertEqual(result['bundle_sha256'], hashlib.sha256((self.archive / 'script-source.lua').read_bytes()).hexdigest())
         for key in ('failure_domain', 'failure_boundary', 'recovery_events', 'recovery_attempt_token'):
             self.assertNotIn(key, result)
+
+    def test_jiuyou_policies_are_archived_and_passed_to_lua(self):
+        self.accounts[0].update(replace_wuji_with_jiuyou=True, claim_jiuyou_rewards=True)
+        result = self.invoke()
+        self.assertEqual(result['requested_scope']['accounts'], [
+            {'alias': 'current', 'claim_dungeon_rewards': False,
+             'replace_wuji_with_jiuyou': True, 'claim_jiuyou_rewards': True},
+        ])
+        self.assertEqual(result['reward_policies'], {
+            'current': {'claim_dungeon_rewards': False, 'claim_jiuyou_rewards': True},
+        })
+        config = (self.archive / 'run-config.lua').read_text(encoding='utf-8')
+        self.assertIn('replace_wuji_with_jiuyou=true', config)
+        self.assertIn('claim_dungeon_rewards=false,claim_jiuyou_rewards=true', config)
 
     def test_build_and_published_source_are_isolated_to_this_archive(self):
         with patch.object(runner, 'build', return_value=self.bundle) as build:

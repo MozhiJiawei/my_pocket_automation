@@ -6,6 +6,7 @@ M.definitions = {
     heifeng = require('tasks.dungeon.heifeng.task'),
     shuilu = require('tasks.dungeon.shuilu.task'),
     pingding = require('tasks.dungeon.pingding.task'),
+    jiuyou = require('tasks.dungeon.jiuyou.task'),
 }
 M.features = {
     list = require('tasks.dungeon.assets.list_title'),
@@ -19,7 +20,9 @@ M.features = {
     claim_confirm_heifeng = require('tasks.dungeon.assets.claim_confirm_heifeng'),
     claim_confirm_shuilu = require('tasks.dungeon.assets.claim_confirm_shuilu'),
     claim_confirm_pingding = require('tasks.dungeon.assets.claim_confirm_pingding'),
+    claim_confirm_jiuyou = require('tasks.dungeon.jiuyou.assets.claim_confirm_name'),
     claim_confirm_cost = require('tasks.dungeon.assets.claim_confirm_cost'),
+    claim_confirm_cost_jiuyou = require('tasks.dungeon.jiuyou.assets.claim_confirm_cost'),
     claim_confirm_button = require('tasks.dungeon.assets.claim_confirm_button'),
     claim_cancel = require('tasks.dungeon.assets.claim_cancel'),
     claim_receipt_wuji = require('tasks.dungeon.assets.claim_receipt_wuji'),
@@ -27,6 +30,7 @@ M.features = {
     claim_receipt_heifeng = require('tasks.dungeon.assets.claim_receipt_heifeng'),
     claim_receipt_shuilu = require('tasks.dungeon.assets.claim_receipt_shuilu'),
     claim_receipt_pingding = require('tasks.dungeon.assets.claim_receipt_pingding'),
+    claim_receipt_jiuyou = require('tasks.dungeon.jiuyou.assets.claim_receipt'),
     claim_receipt_close = require('tasks.dungeon.assets.claim_receipt_close'),
     battle = require('common.assets.battle_title'),
     speed_one = require('tasks.dungeon.assets.speed_one'),
@@ -99,11 +103,14 @@ function M.reward_claimed(id)
     return def.treasure_entry and detector.present(def.list_name) and detector.present(def.treasure_entry) or false
 end
 function M.state()
+    if detector.present(M.features.claim_confirm_cost_jiuyou) then
+        return detector.present(M.features.claim_confirm_jiuyou) and 'jiuyou_claim_confirm' or 'reward_unknown'
+    end
     if detector.present(M.features.claim_confirm_cost) then
         local matched
-        for id in pairs(M.definitions) do
+        for id,definition in pairs(M.definitions) do
             local name = M.features['claim_confirm_' .. id]
-            if name and detector.present(name) then
+            if not definition.reward_cost and name and detector.present(name) then
                 if matched then return 'reward_unknown' end
                 matched = id
             end
