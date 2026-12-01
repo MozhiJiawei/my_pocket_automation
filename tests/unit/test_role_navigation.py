@@ -135,6 +135,28 @@ class RoleNavigationTest(unittest.TestCase):
         self.assertEqual(self.lua.globals().scene,'home')
         self.assertEqual(self.lua.globals().swipes,2)
 
+    def test_roster_scrolls_to_read_partially_visible_bottom_role(self):
+        self.lua.execute('''
+            local detector=require('common.detector')
+            local find=detector.find
+            detector.find=function(f)
+                if f.kind=='selector' and f.alias=='second' then
+                    if swipes==0 then return nil end
+                    return {x=661,y=1258}
+                end
+                if f.kind=='tile' and f.region[1]>500 then
+                    local y=swipes==0 and 1240 or 1100
+                    if f.region[2]<=y then return {x=589,y=y} end
+                    return nil
+                end
+                return find(f)
+            end
+        ''')
+        state=self.lua.globals()
+        self.assertTrue(self.module.verify_roster(state.ctx))
+        self.assertEqual(state.scene,'home')
+        self.assertEqual(state.swipes,4)
+
     def test_unresponsive_game_restarts_and_rechecks_identity(self):
         self.lua.execute('''
             scene='anr';ctx.identity_verified=true;restarts=0
@@ -275,13 +297,19 @@ class RoleNavigationTest(unittest.TestCase):
         self.assertTrue(self.lua.globals().ctx.identity_verified)
         self.assertEqual(self.lua.globals().restarts,1)
 
-    def test_slow_role_connection_settles_before_identity_is_checked(self):
+    def test_slow_role_connection_can_leave_previous_home_visible(self):
         self.lua.execute('''
             scene='home';selected='first';connection_ticks=0;restarts=0
             local tap=require('common.device').tap
             require('common.device').tap=function(c,f,label)
                 if label=='select_saved_role' then scene='connecting';return true end
                 return tap(c,f,label)
+            end
+            local detector=require('common.detector')
+            local present=detector.present
+            detector.present=function(f)
+                if scene=='connecting' and f.kind=='home' then return true end
+                return present(f)
             end
             local wait=require('common.device').wait
             require('common.device').wait=function(predicate,timeout)

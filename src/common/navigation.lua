@@ -76,7 +76,7 @@ function M.verify_roster(ctx)
     for page=1,7 do
         if not detector.present(picker) then return false end
         local anchors
-        local matched,owners,signature=0,{},{}
+        local matched,owners,signature,partial=0,{},{},false
         local readable=device.wait(function()
             if not detector.present(picker) then return false end
             anchors={}
@@ -116,7 +116,16 @@ function M.verify_roster(ctx)
                     log.write(ctx,'roster_not_visible',account.alias)
                 end
             end
-            return #anchors>0 and matched==#anchors
+            partial=false
+            for index,anchor in ipairs(anchors) do
+                if not owners[index] then
+                    -- The bottom fade can cover the name while the avatar is visible.
+                    if anchor.y+240<1400 then return false end
+                    partial=true
+                    signature[#signature+1]='partial:'..anchor.x..':'..anchor.y
+                end
+            end
+            return matched>0
         end,10,500)
         log.write(ctx,'roster_counts','page='..page..' tiles='..#anchors..' matched='..matched)
         if not readable then
@@ -127,6 +136,10 @@ function M.verify_roster(ctx)
         table.sort(signature)
         local fingerprint=table.concat(signature,'|')
         if fingerprint==last then
+            if partial then
+                log.write(ctx,'roster_blocked','unconfigured_or_partial_role_tile')
+                return false
+            end
             for _,account in ipairs(ctx.config.accounts) do if not seen[account.alias] then return false end end
             for _=1,scrolls do
                 if not device.swipe(ctx,picker,'restore_roster_top',{780,560},{780,1200}) then return false end
@@ -409,10 +422,13 @@ function M.prepare_recorded(ctx)
         if not restart_pocket(ctx) then return false end
     end
     -- Entering Pocket may briefly show the picker while the saved role loads.
-    if detector.present(picker) and not device.wait(function() return detector.present(home) end,10) then
+    local function home_ready()
+        return not detector.present(picker) and detector.present(home)
+    end
+    if detector.present(picker) and not device.wait(home_ready,10) then
         if not select_saved(ctx) then return false end
     end
-    if not device.wait(function() return detector.present(home) end, 60) then
+    if not device.wait(home_ready,60) then
         log.write(ctx, 'account_blocked', 'home_not_verified')
         return false
     end
@@ -421,21 +437,21 @@ function M.prepare_recorded(ctx)
         return false
     end
     local identity = recorded_identity(ctx.account.alias)
-    if not detector.present(identity) then
+    local function target_home_ready()
+        return home_ready() and detector.present(identity)
+    end
+    if not target_home_ready() then
         if not device.tap(ctx,switch,'open_saved_role_picker') then return false end
         if not device.wait(function() return detector.present(picker) end,10) or not select_saved(ctx) then
             log.write(ctx,'account_blocked','configured_saved_role_not_found')
             return false
         end
-        if not device.wait(function() return detector.present(home) and detector.present(identity) end,10) then
-            -- A connection overlay can hide both landmarks after selection.
-            -- Let the home settle before deciding whether its session is stale.
-            local settled=device.wait(function() return detector.present(home) end,60)
+        if not device.wait(target_home_ready,60) then
             -- The saved-role picker can update the login selection while the
             -- Pocket home retains the previous session. Re-enter once, then
             -- require the real home identity before accepting any task.
-            if not settled or (not detector.present(identity) and (not restart_pocket(ctx) or
-                not device.wait(function() return detector.present(home) and detector.present(identity) end,60))) then
+            if not target_home_ready() and (not home_ready() or not restart_pocket(ctx) or
+                not device.wait(target_home_ready,60)) then
                 log.write(ctx, 'account_blocked', 'saved_role_does_not_match_configured_identity')
                 return false
             end
